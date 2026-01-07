@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Euler One-Line Game</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 16px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    select, button, label { font-size: 16px; }
+    select, button { padding: 6px 10px; }
+    #status { padding: 8px 10px; border: 1px solid #ddd; border-radius: 10px; }
+    #boardWrap { margin-top: 14px; border: 1px solid #ddd; border-radius: 14px; padding: 10px; }
+    svg { width: min(900px, 98vw); height: min(560px, 70vh); display: block; margin: 0 auto; }
+
+    /* Edges */
+    .edge {
+      stroke: #333;
+      stroke-width: 7;
+      stroke-linecap: round;
+    }
+    /* Traveled edges: obvious */
+    .edge.used {
+      stroke: #9a9a9a;
+      stroke-width: 5;
+      stroke-dasharray: 10 10;
+      opacity: 0.85;
+    }
+    /* Most recent edge: bold + solid */
+    .edge.last {
+      stroke: #111;
+      stroke-width: 10;
+      stroke-dasharray: none;
+      opacity: 1;
+    }
+
+    /* Hide used edges toggle */
+    svg.hideUsed .edge.used {
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    /* Nodes */
+    .node { fill: #fff; stroke: #111; stroke-width: 3; cursor: pointer; }
+    .node.active { fill: #ffe08a; }
+    .node.good { fill: #c6f6d5; }
+    .node.bad { fill: #fed7d7; }
+
+    /* Make text clickable too */
+    .nodeLabel { cursor: pointer; user-select: none; }
+
+    .hint { color: #444; margin-top: 10px; line-height: 1.35; }
+    .small { color: #555; font-size: 14px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; border:1px solid #ddd; font-size: 13px; }
+    .ok { background:#f0fff4; }
+    .warn { background:#fffaf0; }
+
+    /* Timer display */
+    .timeBox {
+      display: inline-flex;
+      gap: 10px;
+      align-items: center;
+      padding: 6px 10px;
+      border: 1px solid #ddd;
+      border-radius: 999px;
+      background: #fafafa;
+      font-size: 14px;
+    }
+    .timeBox b { font-size: 14px; }
+    .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+
+    .toggleBox {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      padding: 6px 10px;
+      border: 1px solid #ddd;
+      border-radius: 999px;
+      background: #fafafa;
+      font-size: 14px;
+    }
+    .toggleBox input { transform: scale(1.1); }
+  </style>
+</head>
+<body>
+  <h2>Euler One-Line Game</h2>
+
+  <div class="row">
+    <label>
+      Puzzle:
+      <select id="puzzleSelect"></select>
+    </label>
+    <button id="resetBtn">Reset</button>
+    <button id="undoBtn">Undo</button>
+    <button id="showDegreesBtn">Show Degrees</button>
+
+    <div class="toggleBox">
+      <input type="checkbox" id="hideUsedToggle" />
+      <label for="hideUsedToggle" class="small" style="margin:0;">Hide Used Edges</label>
+    </div>
+
+    <div class="timeBox">
+      <span>Time: <b class="mono" id="timer">00:00.000</b></span>
+      <span>Best: <b class="mono" id="bestTime">--:--.---</b></span>
+    </div>
+
+    <div id="status" class="small"></div>
+  </div>
+
+  <div id="boardWrap">
+    <svg id="svg" viewBox="0 0 900 560" role="img" aria-label="Euler puzzle board"></svg>
+    <div class="hint">
+      <div><span class="pill ok">Goal</span> Use <b>every edge exactly once</b>.</div>
+      <div><span class="pill warn">How</span> Click a start vertex, then keep clicking an <b>adjacent</b> vertex.</div>
+      <div class="small">Tip: Euler <b>circuit</b> = all degrees even. Euler <b>path</b> = exactly two odd degrees.</div>
+    </div>
+  </div>
+
+<script>
+/**
+ * Euler One-Line Game
+ * Updates in this version:
+ * - Added "Hide Used Edges" toggle
+ * - Fixed puzzles 1, 4, 5 so they are solvable and match degree descriptions
+ * - Retains: traveled-edge indication, clickable letters, timer, best time
+ */
+
+const puzzles = [
+  // NEW P1: K3 triangle (each vertex degree 2) => Euler Circuit
+  {
+    name: "P1: Easy Euler Circuit (all degrees = 2)",
+    nodes: [
+      {id:"A", x:250, y:140},
+      {id:"B", x:520, y:140},
+      {id:"C", x:385, y:410}
+    ],
+    edges: [
+      ["A","B"],["B","C"],["C","A"]
+    ]
+  },
+
+  {
+    name: "P2: Easy Euler Path (exactly two odd)",
+    nodes: [
+      {id:"A", x:180, y:150}, {id:"B", x:360, y:110}, {id:"C", x:540, y:150},
+      {id:"D", x:540, y:360}, {id:"E", x:360, y:410}, {id:"F", x:180, y:360}
+    ],
+    edges: [
+      ["A","B"],["B","C"],["C","D"],["D","E"],["E","F"],["F","A"],
+      ["B","E"]
+    ]
+  },
+
+  {
+    name: "P3: Medium (trap edges)",
+    nodes: [
+      {id:"A", x:150, y:150}, {id:"B", x:300, y:110}, {id:"C", x:450, y:150}, {id:"D", x:600, y:110},
+      {id:"E", x:150, y:360}, {id:"F", x:300, y:420}, {id:"G", x:450, y:360}, {id:"H", x:600, y:420}
+    ],
+    edges: [
+      ["A","B"],["B","C"],["C","D"],
+      ["A","E"],["E","F"],["F","B"],
+      ["C","G"],["G","H"],["H","D"],
+      ["E","G"],["B","G"],["F","G"],["C","F"]
+    ]
+  },
+
+  // (unchanged) FIXED: Euler Circuit on 3x3 grid (all degrees even)
+  {
+    name: "P4: Medium Euler Circuit (grid loop, all even)",
+    nodes: [
+      {id:"A", x:200, y:140}, {id:"B", x:360, y:140}, {id:"C", x:520, y:140},
+      {id:"D", x:200, y:300}, {id:"E", x:360, y:300}, {id:"F", x:520, y:300},
+      {id:"G", x:200, y:460}, {id:"H", x:360, y:460}, {id:"I", x:520, y:460},
+    ],
+    edges: [
+      ["A","B"],["B","C"],
+      ["D","E"],["E","F"],
+      ["G","H"],["H","I"],
+      ["A","D"],["D","G"],
+      ["B","E"],["E","H"],
+      ["C","F"],["F","I"],
+      ["B","D"],["F","H"]
+    ]
+  },
+
+  // (unchanged) FIXED: Challenge Euler Circuit (all degrees even)
+  {
+    name: "P5: Challenge Euler Circuit (all even)",
+    nodes: [
+      {id:"A", x:160, y:120}, {id:"B", x:360, y:80}, {id:"C", x:560, y:120},
+      {id:"D", x:660, y:260}, {id:"E", x:560, y:400}, {id:"F", x:360, y:440},
+      {id:"G", x:160, y:400}, {id:"H", x:60,  y:260}, {id:"I", x:360, y:260}
+    ],
+    edges: [
+      ["A","B"],["B","C"],["C","D"],["D","E"],["E","F"],["F","G"],["G","H"],["H","A"],
+      ["A","I"],["B","I"],["C","I"],["D","I"],["E","I"],["F","I"],["G","I"],["H","I"],
+      ["A","E"],["B","F"],["C","G"],["D","H"]
+    ]
+  }
+];
+
+// ---------- Game state ----------
+let currentPuzzleIndex = 0;
+let nodes = [];
+let edges = []; // {a,b, used:false, el:..., key}
+let adjacency = new Map(); // nodeId -> Set(edgeIndex)
+let currentNode = null;
+let moveStack = []; // {from,to,edgeIndex}
+let degreesShown = false;
+let hideUsed = false;
+
+// Timer state
+let timerRunning = false;
+let startTimeMs = 0;
+let rafId = null;
+let finalElapsedMs = null;
+
+// UI refs
+const svg = document.getElementById("svg");
+const statusEl = document.getElementById("status");
+const puzzleSelect = document.getElementById("puzzleSelect");
+const resetBtn = document.getElementById("resetBtn");
+const undoBtn = document.getElementById("undoBtn");
+const showDegreesBtn = document.getElementById("showDegreesBtn");
+const timerEl = document.getElementById("timer");
+const bestEl = document.getElementById("bestTime");
+const hideUsedToggle = document.getElementById("hideUsedToggle");
+
+function edgeKey(a,b){
+  return [a,b].sort().join("--");
+}
+
+function buildAdjacency(){
+  adjacency = new Map();
+  for (const n of nodes) adjacency.set(n.id, new Set());
+  edges.forEach((e, idx) => {
+    adjacency.get(e.a).add(idx);
+    adjacency.get(e.b).add(idx);
+  });
+}
+
+function degrees(){
+  const deg = {};
+  nodes.forEach(n => deg[n.id]=0);
+  edges.forEach(e => { deg[e.a]++; deg[e.b]++; });
+  return deg;
+}
+
+function oddVertices(){
+  const deg = degrees();
+  return Object.keys(deg).filter(k => deg[k] % 2 === 1);
+}
+
+function setStatus(msg){
+  statusEl.textContent = msg;
+}
+
+function clearSvg(){
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+}
+
+function svgEl(tag, attrs){
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k,v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  return el;
+}
+
+function formatMs(ms){
+  const total = Math.max(0, Math.floor(ms));
+  const minutes = Math.floor(total / 60000);
+  const seconds = Math.floor((total % 60000) / 1000);
+  const millis  = total % 1000;
+  const mm = String(minutes).padStart(2,'0');
+  const ss = String(seconds).padStart(2,'0');
+  const mmm = String(millis).padStart(3,'0');
+  return `${mm}:${ss}.${mmm}`;
+}
+
+// --- Best time storage (per puzzle) ---
+function bestKeyForPuzzle(i){
+  const p = puzzles[i];
+  const fingerprint = p.edges.map(e => e.slice().sort().join("-")).sort().join("|");
+  return `euler_best_${i}_${fingerprint}`;
+}
+
+function loadBestTime(){
+  const key = bestKeyForPuzzle(currentPuzzleIndex);
+  const val = localStorage.getItem(key);
+  if (!val) {
+    bestEl.textContent = "--:--.---";
+    return null;
+  }
+  const ms = Number(val);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    bestEl.textContent = "--:--.---";
+    return null;
+  }
+  bestEl.textContent = formatMs(ms);
+  return ms;
+}
+
+function maybeSaveBestTime(elapsedMs){
+  const key = bestKeyForPuzzle(currentPuzzleIndex);
+  const currentBest = loadBestTime();
+  if (currentBest === null || elapsedMs < currentBest) {
+    localStorage.setItem(key, String(elapsedMs));
+    bestEl.textContent = formatMs(elapsedMs);
+  }
+}
+
+// --- Timer controls ---
+function stopTimer(){
+  if (!timerRunning) return;
+  timerRunning = false;
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = null;
+  finalElapsedMs = performance.now() - startTimeMs;
+  timerEl.textContent = formatMs(finalElapsedMs);
+}
+
+function resetTimer(){
+  timerRunning = false;
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = null;
+  startTimeMs = 0;
+  finalElapsedMs = null;
+  timerEl.textContent = "00:00.000";
+}
+
+function startTimerIfNeeded(){
+  if (timerRunning) return;
+  timerRunning = true;
+  startTimeMs = performance.now();
+  finalElapsedMs = null;
+
+  const tick = () => {
+    if (!timerRunning) return;
+    const now = performance.now();
+    timerEl.textContent = formatMs(now - startTimeMs);
+    rafId = requestAnimationFrame(tick);
+  };
+  rafId = requestAnimationFrame(tick);
+}
+
+function isSolved(){
+  return edges.every(e => e.used);
+}
+
+function applyHideUsed(){
+  if (hideUsed) svg.classList.add("hideUsed");
+  else svg.classList.remove("hideUsed");
+}
+
+function render(){
+  clearSvg();
+  applyHideUsed();
+
+  // Edges (under)
+  edges.forEach((e, idx) => {
+    const na = nodes.find(n => n.id === e.a);
+    const nb = nodes.find(n => n.id === e.b);
+    const line = svgEl("line", { x1:na.x, y1:na.y, x2:nb.x, y2:nb.y, class:"edge" });
+    if (e.used) line.classList.add("used");
+    e.el = line;
+    svg.appendChild(line);
+  });
+
+  // Nodes + labels (clickable as a group)
+  nodes.forEach(n => {
+    const g = svgEl("g", { "data-id": n.id, style: "cursor:pointer" });
+
+    const c = svgEl("circle", { cx:n.x, cy:n.y, r:18, class:"node", "data-id": n.id });
+
+    const t = svgEl("text", {
+      x:n.x, y:n.y+6,
+      "text-anchor":"middle",
+      "font-size":"16",
+      "font-weight":"700",
+      class:"nodeLabel",
+      "data-id": n.id
+    });
+    t.textContent = n.id;
+
+    const handler = (ev) => {
+      ev.stopPropagation();
+      onNodeClick(n.id);
+    };
+    g.addEventListener("click", handler);
+    c.addEventListener("click", handler);
+    t.addEventListener("click", handler);
+
+    g.appendChild(c);
+    g.appendChild(t);
+    svg.appendChild(g);
+  });
+
+  if (degreesShown) drawDegrees();
+
+  updateHighlights();
+}
+
+function updateHighlights(){
+  const circles = svg.querySelectorAll("circle.node");
+  circles.forEach(c => c.classList.remove("active","good","bad"));
+
+  edges.forEach(e => e.el && e.el.classList.remove("last"));
+
+  if (!currentNode) {
+    setStatus(`Pick a start vertex. Odd vertices: ${oddVertices().join(", ") || "none (Euler circuit)"}`);
+    return;
+  }
+
+  const curCircle = svg.querySelector(`circle.node[data-id="${currentNode}"]`);
+  if (curCircle) curCircle.classList.add("active");
+
+  circles.forEach(c => {
+    const id = c.getAttribute("data-id");
+    if (id === currentNode) return;
+    const { ok } = canMove(currentNode, id);
+    c.classList.add(ok ? "good" : "bad");
+  });
+
+  if (moveStack.length > 0) {
+    const last = moveStack[moveStack.length-1];
+    if (edges[last.edgeIndex]?.el) edges[last.edgeIndex].el.classList.add("last");
+  }
+
+  const usedCount = edges.filter(e => e.used).length;
+  const remaining = edges.length - usedCount;
+
+  if (remaining === 0) {
+    setStatus(`✅ Complete! You used all edges exactly once. (Moves: ${moveStack.length})`);
+  } else {
+    setStatus(`Current: ${currentNode} | Used edges: ${usedCount}/${edges.length} | Remaining: ${remaining}`);
+  }
+}
+
+function loadPuzzle(i){
+  currentPuzzleIndex = i;
+  const p = puzzles[i];
+
+  nodes = p.nodes.map(n => ({...n}));
+  edges = p.edges.map(([a,b]) => ({ a, b, used:false, el:null, key: edgeKey(a,b) }));
+
+  buildAdjacency();
+
+  currentNode = null;
+  moveStack = [];
+
+  resetTimer();
+  loadBestTime();
+
+  render();
+}
+
+function canMove(from, to){
+  const adjEdges = adjacency.get(from);
+  if (!adjEdges) return { ok:false };
+
+  for (const idx of adjEdges) {
+    const e = edges[idx];
+    if (e.used) continue;
+    if ((e.a === from && e.b === to) || (e.b === from && e.a === to)) {
+      return { ok:true, edgeIndex: idx };
+    }
+  }
+  return { ok:false };
+}
+
+function onNodeClick(id){
+  if (!currentNode) {
+    currentNode = id;
+    startTimerIfNeeded();
+    updateHighlights();
+    return;
+  }
+
+  if (id === currentNode) return;
+
+  const move = canMove(currentNode, id);
+  if (!move.ok) {
+    const curCircle = svg.querySelector(`circle.node[data-id="${currentNode}"]`);
+    if (curCircle) {
+      curCircle.classList.add("bad");
+      setTimeout(() => { curCircle.classList.remove("bad"); updateHighlights(); }, 160);
+    }
+    return;
+  }
+
+  edges[move.edgeIndex].used = true;
+  moveStack.push({ from: currentNode, to: id, edgeIndex: move.edgeIndex });
+  currentNode = id;
+
+  edges[move.edgeIndex].el?.classList.add("used");
+
+  updateHighlights();
+
+  if (isSolved()) {
+    stopTimer();
+    if (finalElapsedMs !== null) maybeSaveBestTime(Math.floor(finalElapsedMs));
+  }
+}
+
+function reset(){
+  edges.forEach(e => {
+    e.used = false;
+    if (e.el) e.el.classList.remove("used","last");
+  });
+  currentNode = null;
+  moveStack = [];
+  resetTimer();
+  render();
+}
+
+function undo(){
+  if (moveStack.length === 0) return;
+
+  const last = moveStack.pop();
+  edges[last.edgeIndex].used = false;
+  edges[last.edgeIndex].el?.classList.remove("used","last");
+  currentNode = last.from;
+
+  updateHighlights();
+}
+
+function drawDegrees(){
+  const existing = svg.querySelectorAll("text.degreeLabel");
+  existing.forEach(el => el.remove());
+
+  const deg = degrees();
+  nodes.forEach(n => {
+    const label = svgEl("text", {
+      x: n.x + 26, y: n.y - 20,
+      "font-size":"14", "font-weight":"700",
+      class:"degreeLabel"
+    });
+    label.textContent = deg[n.id];
+    svg.appendChild(label);
+  });
+}
+
+function toggleDegrees(){
+  degreesShown = !degreesShown;
+  if (degreesShown) drawDegrees();
+  else {
+    const existing = svg.querySelectorAll("text.degreeLabel");
+    existing.forEach(el => el.remove());
+  }
+}
+
+// Populate dropdown
+puzzles.forEach((p, idx) => {
+  const opt = document.createElement("option");
+  opt.value = String(idx);
+  opt.textContent = p.name;
+  puzzleSelect.appendChild(opt);
+});
+
+puzzleSelect.addEventListener("change", () => loadPuzzle(Number(puzzleSelect.value)));
+resetBtn.addEventListener("click", reset);
+undoBtn.addEventListener("click", undo);
+showDegreesBtn.addEventListener("click", toggleDegrees);
+
+// Hide Used toggle
+hideUsedToggle.addEventListener("change", () => {
+  hideUsed = hideUsedToggle.checked;
+  applyHideUsed();
+});
+
+// Init
+loadPuzzle(0);
+</script>
+</body>
+</html>
